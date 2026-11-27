@@ -93,6 +93,55 @@
        (record-names form #'name #'constructor #'predicate #'(clause ...))]
       [_ (invalid-definition form)]))
 
+  ;; Chez's define-record makes every name in the context of the record
+  ;; name, the prefix option's string standing for NAME-, and a mutator only
+  ;; for a field not declared immutable.
+  (define (define-record-names form lookup)
+    (define (field-name spec)
+      (syntax-case spec ()
+        [field (identifier? #'field) #'field]
+        [(x ... field)
+         (and (<= (length #'(x ...)) 2) (for-all identifier? #'(x ... field)))
+         #'field]
+        [_ (invalid-definition form)]))
+    (define (mutable-field? spec)
+      (syntax-case spec ()
+        [(class field1 field2 ...) (not (free-identifier=? #'class #'immutable))]
+        [_ #t]))
+    (define (names name fields options)
+      (let loop ([options options] [constructor-name (construct-name name "make-" name)]
+                 [predicate-name (construct-name name name "?")] [field-prefix (construct-name name name "-")])
+        (if (null? options)
+            (cons* name constructor-name predicate-name
+                   (append (map (lambda (spec) (construct-name name field-prefix (field-name spec))) fields)
+                           (map (lambda (spec) (construct-name name "set-" field-prefix (field-name spec) "!"))
+                                (filter mutable-field? fields))))
+            (syntax-case (car options) (constructor predicate prefix)
+              [(constructor id) (identifier? #'id) (loop (cdr options) #'id predicate-name field-prefix)]
+              [(predicate id) (identifier? #'id) (loop (cdr options) constructor-name #'id field-prefix)]
+              [(prefix s) (string? (syntax->datum #'s)) (loop (cdr options) constructor-name predicate-name (syntax->datum #'s))]
+              [_ (invalid-definition form)]))))
+    (syntax-case form ()
+      [(_ name (f1 ...))
+       (identifier? #'name)
+       (names #'name #'(f1 ...) '())]
+      [(_ name (f1 ...) ((f2 init) ...))
+       (identifier? #'name)
+       (names #'name #'(f1 ... f2 ...) '())]
+      [(_ name (f1 ...) ((f2 init) ...) (option ...))
+       (identifier? #'name)
+       (names #'name #'(f1 ... f2 ...) #'(option ...))]
+      [(_ name parent (f1 ...))
+       (and (identifier? #'name) (identifier? #'parent))
+       (names #'name #'(f1 ...) '())]
+      [(_ name parent (f1 ...) ((f2 init) ...))
+       (and (identifier? #'name) (identifier? #'parent))
+       (names #'name #'(f1 ... f2 ...) '())]
+      [(_ name parent (f1 ...) ((f2 init) ...) (option ...))
+       (and (identifier? #'name) (identifier? #'parent))
+       (names #'name #'(f1 ... f2 ...) #'(option ...))]
+      [_ (invalid-definition form)]))
+
   (define (define-enumeration-names form lookup)
     (syntax-case form ()
       [(_ type (symbol ...) constructor)
@@ -164,6 +213,7 @@
       (cons #'alias alias-names)
       (cons #'define-values define-values-names)
       (cons #'define-record-type define-record-type-names)
+      (cons #'define-record define-record-names)
       (cons #'define-enumeration define-enumeration-names)
       (cons #'define-condition-type define-condition-type-names)
       (cons #'define-ftype define-ftype-names)

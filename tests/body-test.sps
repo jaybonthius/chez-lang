@@ -82,6 +82,20 @@
   (run '(let ()
           (define-record-type base (fields p))
           (defined-names (define-record-type child (parent base) (fields c))))))
+(check "define-record with default names"
+  '(marble make-marble marble? marble-color marble-quality marble-count marble-weight
+    set-marble-color! set-marble-count! set-marble-weight!)
+  (run '(defined-names (define-record marble (color (immutable quality) (int count) (mutable double weight))))))
+(check "define-record with initialised fields and every option"
+  '(shape new-shape is-shape? s.x s.y s.z set-s.x! set-s.z!)
+  (run '(defined-names
+          (define-record shape (x) (((immutable y) 0) (z 1))
+            ((constructor new-shape) (predicate is-shape?) (prefix "s."))))))
+(check "define-record with a parent"
+  '(child make-child child? child-c set-child-c!)
+  (run '(let ()
+          (define-record base (p))
+          (defined-names (define-record child base (c))))))
 (check "define-enumeration" '(color color-set)
   (run '(defined-names (define-enumeration color (red green) color-set))))
 (check "define-condition-type" '(&oops make-oops oops? oops-detail oops-place)
@@ -136,6 +150,10 @@
   (run '(names-of (define-record-type (a b) (fields x)))))
 (check "define-record-type with a bad field" (invalid 'define-record-type "(define-record-type a (fields 1))")
   (run '(names-of (define-record-type a (fields 1)))))
+(check "define-record with a bad field" (invalid 'define-record "(define-record r (1))")
+  (run '(names-of (define-record r (1)))))
+(check "define-record with a bad option" (invalid 'define-record "(define-record r (x) () ((prefix p)))")
+  (run '(names-of (define-record r (x) () ((prefix p))))))
 (check "define-enumeration without a constructor" (invalid 'define-enumeration "(define-enumeration e (x))")
   (run '(names-of (define-enumeration e (x)))))
 (check "define-condition-type with a bad field" (invalid 'define-condition-type "(define-condition-type &c &error make-c c? (f))")

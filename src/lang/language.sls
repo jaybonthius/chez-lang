@@ -6,6 +6,7 @@
     make-meta-language
     language-with-part
     language-with-lexer
+    language-with-scripts
     language?
     meta-language?
     language-name
@@ -16,8 +17,10 @@
     language-body-macro
     language-parts
     language-lexer
+    language-script-imports
 
     lang-file?
+    lang-text?
     read-language
     read-language-forms
     read-lang-file
@@ -34,7 +37,7 @@
   (define-record-type language
     (nongenerative)
     (sealed #t)
-    (fields name libraries readtable mode parser imports body-macro parts lexer))
+    (fields name libraries readtable mode parser imports body-macro parts lexer script-imports))
 
   (define-record-type meta-language
     (nongenerative)
@@ -85,29 +88,30 @@
     (check-mode who mode)
     (check-imports who imports)
     (check-body-macro who body-macro)
-    (make-language #f '() readtable mode #f imports body-macro '() #f))
+    (make-language #f '() readtable mode #f imports body-macro '() #f #f))
 
   (define (make-parser-language read imports body-macro)
     (define who 'make-parser-language)
     (unless (procedure? read) (assertion-violationf who "~s is not a procedure" read))
     (check-imports who imports)
     (check-body-macro who body-macro)
-    (make-language #f '() #f #f read imports body-macro '() #f))
+    (make-language #f '() #f #f read imports body-macro '() #f #f))
 
   (define (make-plain-language readtable mode)
     (define who 'make-plain-language)
     (check-readtable who readtable)
     (check-mode who mode)
-    (make-language #f '() readtable mode #f '() #f '() #f))
+    (make-language #f '() readtable mode #f '() #f '() #f #f))
 
-  (define (copy-language language name libraries readtable parts lexer)
+  (define (copy-language language name libraries readtable parts lexer script-imports)
     (make-language name libraries readtable
       (language-mode language)
       (language-parser language)
       (language-imports language)
       (language-body-macro language)
       parts
-      lexer))
+      lexer
+      script-imports))
 
   (define (language-with-part language part generate)
     (define who 'language-with-part)
@@ -119,12 +123,21 @@
     (copy-language language (language-name language) (language-libraries language)
       (language-readtable language)
       (append (language-parts language) (list (cons part generate)))
-      (language-lexer language)))
+      (language-lexer language) (language-script-imports language)))
 
   (define (language-with-lexer language lexer)
     (check-language 'language-with-lexer language)
     (copy-language language (language-name language) (language-libraries language)
-      (language-readtable language) (language-parts language) lexer))
+      (language-readtable language) (language-parts language) lexer (language-script-imports language)))
+
+  ;; A script has no body to give a body macro: its forms are evaluated one
+  ;; at a time, as at a REPL that has made these imports.
+  (define (language-with-scripts language imports)
+    (define who 'language-with-scripts)
+    (check-language who language)
+    (check-imports who imports)
+    (copy-language language (language-name language) (language-libraries language)
+      (language-readtable language) (language-parts language) (language-lexer language) imports))
 
   (define (name-char? c)
     (and (char? c)
@@ -181,14 +194,20 @@
             (write-char (read-char port) out)
             (loop))))))
 
+  (define (language-line-next? port)
+    (and (eqv? (read-char port) #\#)
+         (eqv? (read-char port) #\!)
+         (name-start? (peek-char port))
+         (not (member (read-name port) chez-directives))))
+
   (define (lang-file? path)
     (unless (string? path) (assertion-violationf 'lang-file? "~s is not a string" path))
     (call-with-port (open-file-input-port path (file-options) (buffer-mode block) (current-transcoder))
-      (lambda (port)
-        (and (eqv? (read-char port) #\#)
-             (eqv? (read-char port) #\!)
-             (name-start? (peek-char port))
-             (not (member (read-name port) chez-directives))))))
+      language-line-next?))
+
+  (define (lang-text? text)
+    (unless (string? text) (assertion-violationf 'lang-text? "~s is not a string" text))
+    (language-line-next? (open-string-input-port text)))
 
   (define (read-language-opening who port sfd)
     (let* ([start (port-position port)]
@@ -289,14 +308,15 @@
                (cons library (language-libraries base))
                readtable
                (language-parts base)
-               (language-lexer base)))]
+               (language-lexer base)
+               (language-script-imports base)))]
           [else
            (when (and extending-meta-name (not (language-readtable language)))
              (raise-language-error who name sfd start end
                "language ~a reads with its own parser and cannot be extended by ~a"
                name extending-meta-name))
            (copy-language language name (list library) (language-readtable language)
-             (language-parts language) (language-lexer language))]))))
+             (language-parts language) (language-lexer language) (language-script-imports language))]))))
 
   (define (read-language port sfd)
     (define who 'read-language)

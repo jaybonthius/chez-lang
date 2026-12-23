@@ -165,6 +165,9 @@
 (check "lang-file? on a name starting with a directive" #t (with-file "#!r6rsfoo\n" lang-file?))
 (check "lang-file? on a bad name" #t (with-file "#!a//b\n" lang-file?))
 (check "lang-file? on an empty file" #f (with-file "" lang-file?))
+(check "lang-text? on a language line, a directive, a script header, code and nothing" '(#t #f #f #f #f)
+  (map lang-text? '("#!test/doc ^x" "#!r6rs\n(f)" "#!/bin/sh\n" "(f)" "")))
+(check "lang-text? needs a string" 'lang-text? (assertion-of (lambda () (lang-text? 'x))))
 (check "lang-file? needs a path" 'lang-file? (assertion-of (lambda () (lang-file? 'x))))
 
 (let-values ([(language forms) (read-lang-file "tests/lib/pages/hello.sls")])
@@ -212,6 +215,14 @@
       (list (language-readtable lexed) (language-mode lexed) (language-imports lexed)
             (language-body-macro lexed)))
     (check "language-with-lexer leaves the original" #f (language-lexer language))))
+(let* ([language (language-with-lexer (make-s-exp-language default-readtable (read-mode r6rs) '((rnrs)) 'begin) 'lexer)]
+       [scripted (language-with-scripts language '((test doc)))])
+  (check "language-with-scripts sets the script's imports" '((test doc)) (language-script-imports scripted))
+  (check "a language has no scripts until it is given them" #f (language-script-imports language))
+  (check "language-with-scripts keeps the other fields" '(r6rs ((rnrs)) begin lexer)
+    (list (language-mode scripted) (language-imports scripted) (language-body-macro scripted) (language-lexer scripted)))
+  (check "a part and a lexer keep the script's imports" '(((test doc)) ((test doc)))
+    (map language-script-imports (list (language-with-part scripted 'one car) (language-with-lexer scripted 'other)))))
 (check "parser language fields" '(#f #f ((x)) x-begin)
   (let ([language (make-parser-language (lambda (port sfd) '()) '((x)) 'x-begin)])
     (list (language-readtable language) (language-mode language) (language-imports language)
@@ -243,6 +254,10 @@
   (assertion-of (lambda () (make-plain-language default-readtable 3))))
 (check "language-with-lexer needs a language" 'language-with-lexer
   (assertion-of (lambda () (language-with-lexer 'x 'lexer))))
+(check "language-with-scripts needs a language" 'language-with-scripts
+  (assertion-of (lambda () (language-with-scripts 'x '()))))
+(check "language-with-scripts needs a list of imports" 'language-with-scripts
+  (assertion-of (lambda () (language-with-scripts (make-plain-language default-readtable (read-mode chez)) 'x))))
 (check "read-language needs a textual port" 'read-language
   (assertion-of (lambda () (read-language (open-bytevector-input-port #vu8()) #f))))
 (check "read-language needs a source-file descriptor or #f" 'read-language
@@ -277,11 +292,13 @@
          (export language)
          (import (chezscheme) (lang reader) (lang language))
          (define language
-           (language-with-lexer
-             (language-with-part
-               (make-s-exp-language default-readtable (read-mode r6rs) '((rnrs)) 'begin)
-               'extra (lambda (name forms) '(library)))
-             'the-lexer))))
+           (language-with-scripts
+             (language-with-lexer
+               (language-with-part
+                 (make-s-exp-language default-readtable (read-mode r6rs) '((rnrs)) 'begin)
+                 'extra (lambda (name forms) '(library)))
+               'the-lexer)
+             '((script names))))))
 
 (let-values ([(language forms) (read-text "#!test/quote test/doc $x ^y\n$(a ^b)")])
   (check "meta chain name" "test/quote test/doc" (language-name language))
@@ -293,9 +310,9 @@
           (map car (language-parts language)))))
 (let-values ([(language forms) (read-text "#!test/quote test/lexed $x")])
   (check "meta chain keeps every field of the base"
-    '(r6rs ((rnrs)) begin (extra) the-lexer ('x))
+    '(r6rs ((rnrs)) begin (extra) the-lexer ((script names)) ('x))
     (list (language-mode language) (language-imports language) (language-body-macro language)
-          (map car (language-parts language)) (language-lexer language)
+          (map car (language-parts language)) (language-lexer language) (language-script-imports language)
           (map syntax->datum forms))))
 (check "tab after a meta-language" '('x) (forms-of "#!test/quote\ttest/doc $x"))
 (check "blanks after a meta-language" '('x) (forms-of "#!test/quote \t \ttest/doc $x"))

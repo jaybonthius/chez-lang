@@ -18,6 +18,7 @@
     language-parts
     language-lexer
     language-script-imports
+    language-forms-library-name
 
     lang-file?
     lang-text?
@@ -37,7 +38,7 @@
   (define-record-type language
     (nongenerative)
     (sealed #t)
-    (fields name libraries readtable mode parser imports body-macro parts lexer script-imports))
+    (fields name libraries readtable mode parser imports body-macro parts lexer script-imports forms-library-name))
 
   (define-record-type meta-language
     (nongenerative)
@@ -88,22 +89,22 @@
     (check-mode who mode)
     (check-imports who imports)
     (check-body-macro who body-macro)
-    (make-language #f '() readtable mode #f imports body-macro '() #f #f))
+    (make-language #f '() readtable mode #f imports body-macro '() #f #f #f))
 
   (define (make-parser-language read imports body-macro)
     (define who 'make-parser-language)
     (unless (procedure? read) (assertion-violationf who "~s is not a procedure" read))
     (check-imports who imports)
     (check-body-macro who body-macro)
-    (make-language #f '() #f #f read imports body-macro '() #f #f))
+    (make-language #f '() #f #f read imports body-macro '() #f #f #f))
 
   (define (make-plain-language readtable mode)
     (define who 'make-plain-language)
     (check-readtable who readtable)
     (check-mode who mode)
-    (make-language #f '() readtable mode #f '() #f '() #f #f))
+    (make-language #f '() readtable mode #f '() #f '() #f #f #f))
 
-  (define (copy-language language name libraries readtable parts lexer script-imports)
+  (define (copy-language language name libraries readtable parts lexer script-imports forms-library-name)
     (make-language name libraries readtable
       (language-mode language)
       (language-parser language)
@@ -111,7 +112,8 @@
       (language-body-macro language)
       parts
       lexer
-      script-imports))
+      script-imports
+      forms-library-name))
 
   (define (language-with-part language part generate)
     (define who 'language-with-part)
@@ -123,21 +125,28 @@
     (copy-language language (language-name language) (language-libraries language)
       (language-readtable language)
       (append (language-parts language) (list (cons part generate)))
-      (language-lexer language) (language-script-imports language)))
+      (language-lexer language) (language-script-imports language) (language-forms-library-name language)))
 
   (define (language-with-lexer language lexer)
     (check-language 'language-with-lexer language)
     (copy-language language (language-name language) (language-libraries language)
-      (language-readtable language) (language-parts language) lexer (language-script-imports language)))
+      (language-readtable language) (language-parts language) lexer (language-script-imports language)
+      (language-forms-library-name language)))
 
-  ;; A script has no body to give a body macro: its forms are evaluated one
-  ;; at a time, as at a REPL that has made these imports.
-  (define (language-with-scripts language imports)
+  ;; Only the language can tell its scripts from its libraries, as its path
+  ;; does not: given the data of a file's forms, forms-library-name returns
+  ;; the name of the library they make, or #f for a script. A script has no
+  ;; body to give a body macro: its forms are evaluated one at a time, as at
+  ;; a REPL that has made these imports.
+  (define (language-with-scripts language imports forms-library-name)
     (define who 'language-with-scripts)
     (check-language who language)
     (check-imports who imports)
+    (unless (procedure? forms-library-name)
+      (assertion-violationf who "~s is not a procedure" forms-library-name))
     (copy-language language (language-name language) (language-libraries language)
-      (language-readtable language) (language-parts language) (language-lexer language) imports))
+      (language-readtable language) (language-parts language) (language-lexer language)
+      imports forms-library-name))
 
   (define (name-char? c)
     (and (char? c)
@@ -309,14 +318,16 @@
                readtable
                (language-parts base)
                (language-lexer base)
-               (language-script-imports base)))]
+               (language-script-imports base)
+               (language-forms-library-name base)))]
           [else
            (when (and extending-meta-name (not (language-readtable language)))
              (raise-language-error who name sfd start end
                "language ~a reads with its own parser and cannot be extended by ~a"
                name extending-meta-name))
            (copy-language language name (list library) (language-readtable language)
-             (language-parts language) (language-lexer language) (language-script-imports language))]))))
+             (language-parts language) (language-lexer language) (language-script-imports language)
+             (language-forms-library-name language))]))))
 
   (define (read-language port sfd)
     (define who 'read-language)
